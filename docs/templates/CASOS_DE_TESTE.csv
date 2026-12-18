@@ -1,0 +1,2 @@
+id,regra,tecnica,pre_condicoes,entrada,resultado_esperado,automatizado,nome_do_teste
+CT-001,RN04,valor-limite,,"tipo=CARRETA, peso=33000",200 (aceito),sim,test_peso_igual_a_carga_maxima_e_aceito
