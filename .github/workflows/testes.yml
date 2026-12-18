@@ -1,0 +1,61 @@
+name: Testes e Cobertura — RotaCerta API
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    name: Suíte pytest + cobertura (Python 3.12)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Executar suíte pytest com cobertura de app
+        id: run_pytest
+        run: |
+          set -o pipefail
+          pytest -v \
+            --cov=app \
+            --cov-report=term-missing \
+            --cov-report=xml:coverage.xml \
+            --cov-report=html:htmlcov \
+            --junitxml=junit.xml | tee pytest-output.txt
+
+      - name: Publicar resumo no GitHub Actions
+        if: always()
+        run: |
+          {
+            echo "## Resultados da Suíte — RotaCerta API v1.3"
+            echo ""
+            echo '```text'
+            tail -n 60 pytest-output.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publicar artefatos de teste e cobertura
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: relatorio-testes-e-cobertura
+          path: |
+            pytest-output.txt
+            junit.xml
+            coverage.xml
+            htmlcov/
+          retention-days: 14
