@@ -3,7 +3,28 @@ from datetime import datetime
 
 import pytest
 
-from tests.conftest import assert_erro_padrao, viagem_payload
+from tests.conftest import DATA_HORA_PADRAO_UTC, assert_erro_padrao, viagem_payload
+
+CAMPOS_RESPOSTA_VIAGEM = {
+    "id",
+    "placa",
+    "motorista_nome",
+    "motorista_cpf",
+    "motorista_mopp",
+    "tipo_veiculo",
+    "peso_carga_kg",
+    "distancia_km",
+    "carga_perigosa",
+    "pracas_pedagio",
+    "origem",
+    "destino",
+    "data_partida",
+    "status",
+    "frete_minimo",
+    "pedagio",
+    "valor_total",
+    "criada_em",
+}
 
 
 def test_criar_e_consultar_viagem_sucesso(client, relogio_fixo):
@@ -33,11 +54,18 @@ def test_criar_e_consultar_viagem_sucesso(client, relogio_fixo):
     assert r.status_code == 201
     viagem = r.json()
 
+    assert set(viagem.keys()) == CAMPOS_RESPOSTA_VIAGEM
     assert isinstance(viagem["id"], int) and viagem["id"] >= 1
     assert viagem["status"] == "AGENDADA"
     assert viagem["placa"] == "ABC1234"
     assert viagem["motorista_nome"] == "Carlos Souza"
     assert viagem["motorista_cpf"] == "52998224725"
+    assert viagem["motorista_mopp"] is False
+    assert viagem["tipo_veiculo"] == "TRUCK"
+    assert viagem["peso_carga_kg"] == 8000
+    assert viagem["distancia_km"] == 100
+    assert viagem["carga_perigosa"] is False
+    assert viagem["pracas_pedagio"] == 2
     assert viagem["origem"] == "Recife"
     assert viagem["destino"] == "Salvador"
     assert viagem["data_partida"] == "2026-06-20"
@@ -45,9 +73,10 @@ def test_criar_e_consultar_viagem_sucesso(client, relogio_fixo):
     assert viagem["pedagio"] == cotacao["pedagio"] == "44.40"
     assert viagem["valor_total"] == cotacao["valor_total"] == "574.40"
 
-    # Valida que criada_em é timestamp ISO 8601 válido (AMB-06)
+    # Valida que criada_em é timestamp ISO 8601 com fuso e corresponde exatamente ao relógio simulado (AMB-06)
     criada_em = datetime.fromisoformat(viagem["criada_em"])
-    assert criada_em.year == 2026
+    assert criada_em.tzinfo is not None
+    assert criada_em == DATA_HORA_PADRAO_UTC
 
     # RF03: consulta por ID retorna exatamente a viagem criada
     r_get = client.get(f"/api/v1/viagens/{viagem['id']}")
@@ -56,19 +85,40 @@ def test_criar_e_consultar_viagem_sucesso(client, relogio_fixo):
 
 
 def test_ids_sequenciais(client, relogio_fixo):
-    """RF02 (AMB-13): viagens criadas recebem IDs inteiros sequenciais crescentes."""
+    """CT-081 (PE): viagens criadas recebem IDs inteiros sequenciais crescentes (RF02, AMB-13)."""
     v1 = client.post("/api/v1/viagens", json=viagem_payload(data_partida="2026-06-20")).json()
     v2 = client.post("/api/v1/viagens", json=viagem_payload(data_partida="2026-06-21")).json()
     assert v2["id"] == v1["id"] + 1
 
 
+@pytest.mark.xfail(
+    reason="DEF-01: cálculo financeiro no agendamento com carga perigosa aplica +20% sobre frete total em vez de só distância (RF02/RN06)"
+)
+def test_viagem_carga_perigosa_usa_mesma_regra_financeira_da_cotacao(client, relogio_fixo):
+    """CT-082 (TD): agendamento com carga_perigosa=True calcula frete pelas mesmas regras da cotação (RF02, RN06)."""
+    r = client.post("/api/v1/viagens", json=viagem_payload(
+        tipo_veiculo="CARRETA",
+        distancia_km=100,
+        peso_carga_kg=10000,
+        carga_perigosa=True,
+        motorista_mopp=True,
+        pracas_pedagio=0,
+    ))
+    assert r.status_code == 201
+    viagem = r.json()
+    # RN06: 4.90 * 100 * 1.20 + 260.00 = 588.00 + 260.00 = 848.00
+    assert viagem["frete_minimo"] == "848.00"
+    assert viagem["pedagio"] == "0.00"
+    assert viagem["valor_total"] == "848.00"
+
+
 def test_rotas_de_apoio_health_e_reset(client, relogio_fixo):
-    """CT-046 (PE): GET /health e POST /api/v1/_teste/reset funcionam conforme RF06."""
+    """CT-046 (PE): GET /health e POST /api/v1/_teste/reset funcionam conforme RF06 (AMB-17)."""
     r_health = client.get("/health")
     assert r_health.status_code == 200
     corpo_health = r_health.json()
     assert corpo_health["status"] == "ok"
-    assert isinstance(corpo_health["versao"], str) and corpo_health["versao"] != ""
+    assert isinstance(corpo_health["versao"], str) and corpo_health["versao"].startswith("1.3")
 
     r_create = client.post("/api/v1/viagens", json=viagem_payload())
     assert r_create.status_code == 201

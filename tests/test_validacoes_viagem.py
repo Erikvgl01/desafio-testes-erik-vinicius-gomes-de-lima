@@ -79,6 +79,20 @@ def test_data_partida_fuso_america_recife_hoje(client, relogio_fixo):
     assert r.json()["data_partida"] == "2026-06-15"
 
 
+def test_data_partida_fuso_recife_apos_meia_noite_rejeita_ontem(client, relogio_fixo):
+    """CT-079 (AVL): às 03:00 UTC de 2026-06-16 já é 00:00 de 2026-06-16 em America/Recife; 2026-06-15 é passado."""
+    relogio_fixo(datetime(2026, 6, 16, 3, 0, 0, tzinfo=timezone.utc))
+    r = client.post("/api/v1/viagens", json=viagem_payload(data_partida="2026-06-15"))
+    assert_erro_padrao(r, 422, campo_esperado="data_partida")
+
+
+def test_data_partida_fuso_recife_acima_90_dias_rejeitada(client, relogio_fixo):
+    """CT-080 (AVL): às 01:30 UTC de 2026-06-16 (hoje=2026-06-15 em Recife), 2026-09-14 está a +91 dias -> 422."""
+    relogio_fixo(datetime(2026, 6, 16, 1, 30, 0, tzinfo=timezone.utc))
+    r = client.post("/api/v1/viagens", json=viagem_payload(data_partida="2026-09-14"))
+    assert_erro_padrao(r, 422, campo_esperado="data_partida")
+
+
 # ---------------------------------------------------------------------------
 # Grupo 2 — Partição de equivalência: placa (RN01)
 # ---------------------------------------------------------------------------

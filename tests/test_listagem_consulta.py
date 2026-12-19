@@ -109,13 +109,29 @@ def test_listar_filtro_status(client, relogio_fixo):
 
 
 def test_listar_filtro_placa_exata(client, relogio_fixo):
-    """RF04: filtro por placa já normalizada retorna apenas as viagens daquela placa."""
+    """CT-044 (PE): filtro por placa já normalizada retorna apenas as viagens daquela placa (RF04)."""
     v1 = client.post("/api/v1/viagens", json=viagem_payload(placa="ABC-1234", motorista_cpf=CPFS_VALIDOS[0])).json()
     client.post("/api/v1/viagens", json=viagem_payload(placa="QWE4R56", motorista_cpf=CPFS_VALIDOS[1]))
 
     r = client.get("/api/v1/viagens", params={"placa": "ABC1234"})
     assert r.status_code == 200
     assert [i["id"] for i in r.json()["itens"]] == [v1["id"]]
+
+
+def test_listar_filtros_combinados_status_e_placa(client, relogio_fixo):
+    """CT-084 (PE): filtros status e placa combinados aplicam interseção correta (RF04)."""
+    client.post("/api/v1/viagens", json=viagem_payload(placa="ABC1234", motorista_cpf=CPFS_VALIDOS[0]))
+    v_alvo = client.post("/api/v1/viagens", json=viagem_payload(placa="ABC1234", motorista_cpf=CPFS_VALIDOS[1])).json()
+    v_outra_placa = client.post("/api/v1/viagens", json=viagem_payload(placa="QWE4R56", motorista_cpf=CPFS_VALIDOS[2])).json()
+
+    assert client.patch(f"/api/v1/viagens/{v_alvo['id']}/status", json={"status": "EM_TRANSITO"}).status_code == 200
+    assert client.patch(f"/api/v1/viagens/{v_outra_placa['id']}/status", json={"status": "EM_TRANSITO"}).status_code == 200
+
+    r = client.get("/api/v1/viagens", params={"status": "EM_TRANSITO", "placa": "ABC1234"})
+    assert r.status_code == 200
+    corpo = r.json()
+    assert corpo["total_itens"] == 1
+    assert [i["id"] for i in corpo["itens"]] == [v_alvo["id"]]
 
 
 @pytest.mark.xfail(reason="DEF-16: filtro placa em GET /api/v1/viagens não normaliza a placa (RF04/RN01)")
@@ -161,9 +177,15 @@ def test_listar_paginacao_total_paginas_teto(client, relogio_fixo):
     assert len(r_p2.json()["itens"]) == 1
     assert r_p2.json()["total_paginas"] == 2
 
+    r_p3 = client.get("/api/v1/viagens", params={"pagina": 3, "tamanho": 10})
+    assert r_p3.status_code == 200
+    assert r_p3.json()["itens"] == []
+    assert r_p3.json()["total_itens"] == 11
+    assert r_p3.json()["total_paginas"] == 2
+
 
 def test_listar_pagina_alem_do_total(client, relogio_fixo):
-    """AMB-07: página além de total_paginas retorna 200 com itens vazios e total_itens preservado."""
+    """CT-083 (PE): página além de total_paginas retorna 200 com itens vazios e total_itens preservado (AMB-07)."""
     for i in range(2):
         assert client.post(
             "/api/v1/viagens",

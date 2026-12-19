@@ -2,7 +2,9 @@
 import re
 
 import pytest
+from fastapi.testclient import TestClient
 
+from app.main import app
 from tests.conftest import assert_erro_padrao
 
 PADRAO_MONETARIO = re.compile(r"^\d+\.\d{2}$")
@@ -111,6 +113,22 @@ def test_distancia_minima_valida(client):
     assert corpo["valor_total"] == "82.10"
 
 
+def test_distancia_uma_casa_decimal_valida(client):
+    """CT-077 (AVL): distância fracionária com 1 casa decimal (1.5 km) é aceita (RN05, AMB-11)."""
+    r = client.post("/api/v1/cotacoes", json={
+        "tipo_veiculo": "VUC",
+        "distancia_km": 1.5,
+        "peso_carga_kg": 100,
+    })
+    assert r.status_code == 200
+    corpo = r.json()
+    # VUC: 2.10 * 1.5 + 80.00 = 3.15 + 80.00 = 83.15
+    assert corpo["distancia_km"] == 1.5
+    assert corpo["frete_minimo"] == "83.15"
+    assert corpo["pedagio"] == "0.00"
+    assert corpo["valor_total"] == "83.15"
+
+
 def test_distancia_999_9_sem_desconto(client):
     """CT-007 (AVL): distância 999.9 km não recebe desconto de longa distância."""
     r = client.post("/api/v1/cotacoes", json={
@@ -175,6 +193,20 @@ def test_distancia_acima_maximo_rejeitada(client):
         "distancia_km": 3000.1,
         "peso_carga_kg": 100,
     })
+    assert_erro_padrao(r, 422, campo_esperado="distancia_km")
+
+
+@pytest.mark.xfail(
+    reason="DEF-18: distancia_km acima de 28 dígitos gera HTTP 500 (InvalidOperation em quantize) em vez de 422 (RN05/Seção 5)"
+)
+def test_distancia_extrema_acima_precisao_decimal_rejeitada_422(client):
+    """CT-078 (AVL): número acima de 28 dígitos (> 3000 km) deve retornar 422, nunca HTTP 500."""
+    with TestClient(app, raise_server_exceptions=False) as c_no_raise:
+        r = c_no_raise.post("/api/v1/cotacoes", json={
+            "tipo_veiculo": "VUC",
+            "distancia_km": 10**29,
+            "peso_carga_kg": 100,
+        })
     assert_erro_padrao(r, 422, campo_esperado="distancia_km")
 
 
@@ -379,18 +411,28 @@ def test_calculo_carga_perigosa_e_desconto_1000km(client):
     assert corpo["valor_total"] == "5600.00"
 
 
-@pytest.mark.xfail(reason="DEF-03: arredondamento usa float/round (half-even) em vez de Decimal ROUND_HALF_UP (RN06)")
-def test_arredondamento_meio_para_cima(client):
-    """CT-054 (TD): empate exato .005 deve arredondar para cima (3312.945 -> 3312.95)."""
+@pytest.mark.xfail(
+    reason="DEF-03: cálculo usa float (perda de precisão binária) e round() (half-to-even) em vez de Decimal ROUND_HALF_UP (RN06)"
+)
+@pytest.mark.parametrize(
+    "distancia,frete_esperado",
+    [
+        # 1000.3 km: decimal exato 3312.945, mas em float binário vira 3312.9449999999997 -> "3312.94"
+        (1000.3, "3312.95"),
+        # 1007.5 km: binário exato 3335.625 (26685/8), mas round() usa half-to-even -> "3335.62"
+        (1007.5, "3335.63"),
+    ],
+)
+def test_arredondamento_meio_para_cima(client, distancia, frete_esperado):
+    """CT-054 (TD): empates .xx5 (inexato em float e exato em binário) devem arredondar meio para cima."""
     r = client.post("/api/v1/cotacoes", json={
         "tipo_veiculo": "TRUCK",
-        "distancia_km": 1000.3,
+        "distancia_km": distancia,
         "peso_carga_kg": 5000,
         "carga_perigosa": False,
         "pracas_pedagio": 0,
     })
     assert r.status_code == 200
     corpo = r.json()
-    # (3.50 * 1000.3 + 180.00) * 0.90 = (3501.05 + 180.00) * 0.90 = 3681.05 * 0.90 = 3312.945 -> 3312.95
-    assert corpo["frete_minimo"] == "3312.95"
-    assert corpo["valor_total"] == "3312.95"
+    assert corpo["frete_minimo"] == frete_esperado
+    assert corpo["valor_total"] == frete_esperado
