@@ -1,6 +1,10 @@
 # Relatório de Defeitos — RotaCerta API (v1.3.0)
 
-Todos os **17 defeitos** documentados abaixo foram reproduzidos na versão **1.3.0** sem qualquer alteração em `app/`, a partir de oráculos calculados exclusivamente conforme `docs/ESPECIFICACAO.md`, e possuem testes automatizados correspondentes marcados com `@pytest.mark.xfail` em `tests/`.
+Todos os **18 defeitos** documentados abaixo foram reproduzidos na versão **1.3.0** sem qualquer alteração em `app/`, a partir de oráculos calculados exclusivamente conforme `docs/ESPECIFICACAO.md`, e possuem testes automatizados correspondentes marcados com `@pytest.mark.xfail` em `tests/`.
+
+> **Nota sobre reprodutibilidade e origem das evidências:**
+> - Nos passos com `curl` que criam viagens (`POST /api/v1/viagens`), cada bloco limpa o estado em memória (`POST /api/v1/_teste/reset`) e calcula `DATA_PARTIDA` dinamicamente para **`hoje + 5 dias`** via Python (`python -c ...`), permitindo copiar e colar contra `uvicorn app.main:app` em **qualquer data do calendário** sem esbarrar na rejeição de datas passadas (RN08) nem em resíduos de execuções anteriores.
+> - Os blocos JSON em **Evidência** foram coletados de forma determinística via `TestClient` com o repositório limpo e `app.relogio.agora_utc()` fixado em `2026-06-15T15:00:00+00:00` (`data_partida = "2026-06-20"`).
 
 ## Resumo por severidade
 
@@ -9,8 +13,8 @@ Todos os **17 defeitos** documentados abaixo foram reproduzidos na versão **1.3
 | **Crítica** | 5 | DEF-01, DEF-02, DEF-04, DEF-06, DEF-12 |
 | **Alta** | 6 | DEF-05, DEF-08, DEF-10, DEF-13, DEF-14, DEF-17 |
 | **Média** | 6 | DEF-03, DEF-07, DEF-09, DEF-11, DEF-15, DEF-16 |
-| **Baixa** | 0 | — |
-| **Total** | **17** | DEF-01 a DEF-17 |
+| **Baixa** | 1 | DEF-18 |
+| **Total** | **18** | DEF-01 a DEF-18 |
 
 ---
 
@@ -22,7 +26,7 @@ Todos os **17 defeitos** documentados abaixo foram reproduzidos na versão **1.3
 | Severidade | Crítica |
 | Prioridade | Alta |
 | Versão | 1.3.0 |
-| Teste que detecta | `tests/test_cotacoes.py::test_calculo_carga_perigosa_incide_apenas_sobre_distancia` |
+| Teste que detecta | `tests/test_cotacoes.py::test_calculo_carga_perigosa_incide_apenas_sobre_distancia` e `tests/test_viagens.py::test_viagem_carga_perigosa_usa_mesma_regra_financeira_da_cotacao` |
 
 **Pré-condições**
 API em execução (ou via `TestClient`).
@@ -101,7 +105,7 @@ Severidade **Crítica** e prioridade **Alta** por impactar diretamente o valor c
 
 ---
 
-## DEF-03 — Arredondamento financeiro utiliza `float` e `round()` (*half-even*) em vez de `Decimal` com arredondamento "meio para cima" (`ROUND_HALF_UP`)
+## DEF-03 — Cálculo financeiro converte `Decimal` para `float` e usa `round()`, falhando no arredondamento "meio para cima" (`ROUND_HALF_UP`) por perda de precisão binária e regra *half-to-even*
 
 | Campo | Valor |
 |---|---|
@@ -116,29 +120,41 @@ API em execução.
 
 **Passos para reproduzir**
 ```bash
+# Caso A: empate decimal inexato em float binário (3312.945 -> float 3312.9449999999997)
 curl -s -X POST http://127.0.0.1:8000/api/v1/cotacoes \
   -H "Content-Type: application/json" \
   -d '{"tipo_veiculo":"TRUCK","distancia_km":1000.3,"peso_carga_kg":5000,"carga_perigosa":false,"pracas_pedagio":0}'
+
+# Caso B: empate com representação binária exata em float (3335.625 = 26685/8 -> half-to-even)
+curl -s -X POST http://127.0.0.1:8000/api/v1/cotacoes \
+  -H "Content-Type: application/json" \
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":1007.5,"peso_carga_kg":5000,"carga_perigosa":false,"pracas_pedagio":0}'
 ```
 
 **Resultado esperado**
 Pela RN06 ("arredondamento 'meio para cima' (0,005 → 0,01). Os cálculos intermediários não são arredondados"):
-`3,50 × 1000,3 = 3501,05`; `3501,05 + 180,00 = 3681,05`; `3681,05 × 0,90 = 3312,945` → arredondamento *half-up* = **`"3312.95"`**.
+- **Caso A (`1000.3 km`):** `(3,50 × 1000,3 + 180,00) × 0,90 = 3681,05 × 0,90 = 3312,945` → *half-up* = **`"3312.95"`**.
+- **Caso B (`1007.5 km`):** `(3,50 × 1007,5 + 180,00) × 0,90 = 3706,25 × 0,90 = 3335,625` → *half-up* = **`"3335.63"`**.
 
 **Resultado obtido**
-A API retorna `frete_minimo = "3312.94"` e `valor_total = "3312.94"`.
+A API arredonda para baixo nos dois mecanismos: retorna `"3312.94"` no Caso A e `"3335.62"` no Caso B.
 
 **Evidência**
 ```json
-HTTP 200
+Caso A (1000.3 km) -> HTTP 200
 {"tipo_veiculo":"TRUCK","distancia_km":1000.3,"carga_perigosa":false,"pracas_pedagio":0,"frete_minimo":"3312.94","pedagio":"0.00","valor_total":"3312.94"}
+
+Caso B (1007.5 km) -> HTTP 200
+{"tipo_veiculo":"TRUCK","distancia_km":1007.5,"carga_perigosa":false,"pracas_pedagio":0,"frete_minimo":"3335.62","pedagio":"0.00","valor_total":"3335.62"}
 ```
 
 **Justificativa da severidade e da prioridade**
-Severidade **Média** e prioridade **Média**: embora a diferença unitária seja de R\$ 0,01 por viagem nos casos de empate `.005`, gera divergência contábil e de conciliação financeira em operações de alto volume.
+Severidade **Média** e prioridade **Média**: embora a diferença unitária seja de R\$ 0,01 por viagem nos casos de empate `.xx5`, gera divergência contábil e de conciliação financeira em operações de alto volume.
 
 **Causa provável**
-`app/calculo.py`, linhas 9–17 e 20–22: conversão de `Decimal` para `float` e uso de `round(frete, 2)` (que implementa *round-half-to-even* e sofre imprecisão binária de ponto flutuante) em vez de `Decimal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)`.
+`app/calculo.py`, linhas 9–17 e 20–22: conversão de `Decimal` para `float` seguida de `round(..., 2)`, combinando dois problemas distintos:
+1. **Imprecisão binária IEEE-754 de `float`:** em `1000.3 km`, `(3.5 * float(Decimal('1000.3')) + 180.0) * 0.9` resulta em `3312.9449999999997` (`< 3312.945`), caindo para `3312.94` antes mesmo da regra de empate (o que afeta até centavos ímpares, ex.: `VUC` a `1007.5 km` onde `1976.175` vira `1976.17499999999995` → `"1976.17"`).
+2. **Desempate *round-half-to-even* do `round()` nativo:** mesmo quando o valor `.xx5` é representável de forma exata em binário (`3335.625 = 26685/8` em `1007.5 km`), `round()` arredonda para o dígito par (`3335.62`) em vez de `Decimal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)` (`3335.63`).
 
 ---
 
@@ -236,17 +252,19 @@ Severidade **Alta** e prioridade **Alta** porque impede cotações e agendamento
 | Teste que detecta | `tests/test_validacoes_viagem.py::test_carga_perigosa_com_mopp_omitido_rejeitada` |
 
 **Pré-condições**
-API em execução (relógio fixado em `2026-06-15`, ou usar `data_partida` válida para a data atual).
+API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens \
   -H "Content-Type: application/json" \
   -d '{
     "tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,
     "carga_perigosa":true,"pracas_pedagio":2,"placa":"ABC1234",
     "motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25",
-    "origem":"Recife","destino":"Salvador","data_partida":"2026-06-20"
+    "origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"
   }'
 ```
 *(Note que o campo `motorista_mopp` foi omitido da requisição.)*
@@ -286,13 +304,15 @@ API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens \
   -H "Content-Type: application/json" \
   -d '{
     "tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,
     "placa":"abc-1234","motorista_nome":"Carlos Souza",
     "motorista_cpf":"529.982.247-25","origem":"Recife",
-    "destino":"Salvador","data_partida":"2026-06-20"
+    "destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"
   }'
 ```
 
@@ -331,13 +351,15 @@ API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens \
   -H "Content-Type: application/json" \
   -d '{
     "tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,
     "placa":"ABC1234","motorista_nome":"Carlos Souza",
     "motorista_cpf":"10000000108","origem":"Recife",
-    "destino":"Salvador","data_partida":"2026-06-20"
+    "destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"
   }'
 ```
 
@@ -379,13 +401,15 @@ API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens \
   -H "Content-Type: application/json" \
   -d '{
     "tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,
     "placa":"ABC1234","motorista_nome":"Carlos Souza",
     "motorista_cpf":"111.111.111-11","origem":"Recife",
-    "destino":"Salvador","data_partida":"2026-06-20"
+    "destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"
   }'
 ```
 
@@ -502,9 +526,11 @@ Uma viagem criada (`id=1`) e movida para `EM_TRANSITO`.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 # 1. Criar viagem (id=1)
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
-  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"2026-06-20"}'
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}'
 # 2. Mover para EM_TRANSITO
 curl -s -X PATCH http://127.0.0.1:8000/api/v1/viagens/1/status -H "Content-Type: application/json" -d '{"status":"EM_TRANSITO"}'
 # 3. Tentar cancelar
@@ -542,17 +568,19 @@ Severidade **Crítica** e prioridade **Alta** porque corrompe irreversivelmente 
 | Teste que detecta | `tests/test_viagens.py::test_rn10_conflito_com_viagem_em_transito` |
 
 **Pré-condições**
-Motorista com CPF `529.982.247-25` possui viagem (`id=1`) com status `EM_TRANSITO` na data `2026-06-20`.
+API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
 # 1. Criar viagem 1 e colocá-la EM_TRANSITO
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
-  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"2026-06-20"}'
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}'
 curl -s -X PATCH http://127.0.0.1:8000/api/v1/viagens/1/status -H "Content-Type: application/json" -d '{"status":"EM_TRANSITO"}'
 # 2. Agendar outra viagem para o mesmo motorista na mesma data
 curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
-  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"2026-06-20"}'
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}'
 ```
 
 **Resultado esperado**
@@ -586,10 +614,14 @@ Severidade **Alta** e prioridade **Alta** porque gera sobreposição operacional
 | Teste que detecta | `tests/test_status.py::test_alterar_status_invalido_422` |
 
 **Pré-condições**
-Uma viagem criada (`id=1`).
+API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
+curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}'
 curl -i -s -X PATCH http://127.0.0.1:8000/api/v1/viagens/1/status \
   -H "Content-Type: application/json" \
   -d '{"status":"FINALIZADA"}'
@@ -669,10 +701,14 @@ Severidade **Média** e prioridade **Média**: embora o código HTTP 404 esteja 
 | Teste que detecta | `tests/test_listagem_consulta.py::test_listar_filtro_placa_normalizada` |
 
 **Pré-condições**
-Uma viagem criada com `placa = "ABC-1234"` (armazenada normalizada como `"ABC1234"`).
+API em execução.
 
 **Passos para reproduzir**
 ```bash
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
+curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
+  -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC-1234","motorista_nome":"Carlos Souza","motorista_cpf":"529.982.247-25","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}'
 curl -s "http://127.0.0.1:8000/api/v1/viagens?placa=abc-1234"
 ```
 *(Também ocorre com `?placa=ABC-1234`, `?placa=abc1234` e `?placa=%20%20ABC-1234%20%20`.)*
@@ -708,11 +744,16 @@ Severidade **Média** e prioridade **Média**: faz com que buscas legítimas por
 | Teste que detecta | `tests/test_listagem_consulta.py::test_listar_paginacao_total_paginas_teto` |
 
 **Pré-condições**
-3 viagens cadastradas no repositório (ou qualquer quantidade não múltipla de `tamanho`, como 11 viagens com `tamanho=10`).
+API em execução.
 
 **Passos para reproduzir**
 ```bash
-# Após criar 3 viagens:
+curl -s -X POST http://127.0.0.1:8000/api/v1/_teste/reset
+DATA_PARTIDA=$(python -c "from datetime import date, timedelta; print((date.today() + timedelta(days=5)).isoformat())")
+for CPF in "10000000019" "10000000280" "10000000361"; do
+  curl -s -X POST http://127.0.0.1:8000/api/v1/viagens -H "Content-Type: application/json" \
+    -d '{"tipo_veiculo":"TRUCK","distancia_km":100,"peso_carga_kg":8000,"placa":"ABC1234","motorista_nome":"Carlos Souza","motorista_cpf":"'"$CPF"'","origem":"Recife","destino":"Salvador","data_partida":"'"$DATA_PARTIDA"'"}' > /dev/null
+done
 curl -s "http://127.0.0.1:8000/api/v1/viagens?pagina=1&tamanho=10"
 ```
 
@@ -729,7 +770,48 @@ HTTP 200
 ```
 
 **Justificativa da severidade e da prioridade**
-Severidade **Alta** e prioridade **Média**: quebra completamente a paginação de qualquer cliente ou painel que confie em `total_paginas` (ocultando a última página parcial de resultados ou reportando `0` páginas quando existem até 9 viagens).
+Severidade **Alta** e prioridade **Média**: embora `itens` e `total_itens` da página consultada sejam devolvidos, qualquer cliente web/mobile ou rotina de integração que itere `pagina = 1..total_paginas` perde silenciosamente todos os registros da última página parcial (ex.: o 11º item em `total_itens = 11, tamanho = 10`) ou interpreta `total_paginas = 0` (para 1 a 9 viagens) como ausência de páginas navegáveis. A prioridade é Média porque consumidores podem contornar temporariamente calculando `ceil(total_itens / tamanho)` no cliente até a correção.
 
 **Causa provável**
-`app/main.py`, linha 118: `"total_paginas": total // tamanho` em vez de `math.ceil(total / tamanho)` (ou `(total + tamanho - 1) // tamanho` quando `total > 0`).
+`app/main.py`, linha 118: `"total_paginas": total // tamanho` em vez de `math.ceil(total / tamanho)` (ou `(total + tamanho - 1) // tamanho` / `-(-total // tamanho)`).
+
+---
+
+## DEF-18 — `distancia_km` com mais de 28 dígitos significativos gera erro interno HTTP 500 (`decimal.InvalidOperation`) em vez de 422
+
+| Campo | Valor |
+|---|---|
+| Regra violada | RN05, Seção 5, Seção 2 |
+| Severidade | Baixa |
+| Prioridade | Baixa |
+| Versão | 1.3.0 |
+| Teste que detecta | `tests/test_cotacoes.py::test_distancia_extrema_acima_precisao_decimal_rejeitada_422` |
+
+**Pré-condições**
+API em execução.
+
+**Passos para reproduzir**
+```bash
+curl -i -s -X POST http://127.0.0.1:8000/api/v1/cotacoes \
+  -H "Content-Type: application/json" \
+  -d '{"tipo_veiculo":"VUC","distancia_km":100000000000000000000000000000,"peso_carga_kg":100}'
+```
+*(Também ocorre com notação científica JSON, como `"distancia_km": 1e30`, tanto em `/api/v1/cotacoes` quanto em `/api/v1/viagens`.)*
+
+**Resultado esperado**
+Pela RN05 ("Entre 1 e 3.000 km, inclusive") e Seção 5 ("Qualquer violação de RN01 a RN08... gera **422** no formato padrão de erro"), qualquer número acima de `3000` km deve ser rejeitado com **HTTP 422** e corpo `{"erros": [{"campo": "distancia_km", "mensagem": "..."}]}`.
+
+**Resultado obtido**
+A API lança exceção não tratada `decimal.InvalidOperation` e responde **HTTP 500** (`Internal Server Error`) em texto plano.
+
+**Evidência**
+```text
+HTTP 500
+Internal Server Error
+```
+
+**Justificativa da severidade e da prioridade**
+Severidade **Baixa** e prioridade **Baixa**: só é acionado por entradas numéricas extremas fora de qualquer operação logística real (> 28 dígitos significativos), mas constitui falha real de robustez e contrato HTTP (mesma classe de erro 500 não tratado de `DEF-14` perante entrada inválida do cliente).
+
+**Causa provável**
+`app/regras.py`, linhas 28–32: `if d != d.quantize(Decimal("0.1")):` é executado **antes** da verificação de faixa `1 <= d <= 3000`. Quando `d` possui mais de 28 dígitos inteiros (precisão padrão do contexto `decimal` do Python), `d.quantize(Decimal("0.1"))` exige > 28 dígitos significativos e lança `decimal.InvalidOperation`. Inverter a ordem para validar `config.DISTANCIA_MIN_KM <= d <= config.DISTANCIA_MAX_KM` primeiro (ou verificar `d.as_tuple().exponent < -1`) elimina a exceção.
