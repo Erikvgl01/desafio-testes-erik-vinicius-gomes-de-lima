@@ -44,7 +44,7 @@ jobs:
             echo "## Resultados da Suíte — RotaCerta API v1.3"
             echo ""
             echo '```text'
-            tail -n 60 pytest-output.txt
+            tail -n 80 pytest-output.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

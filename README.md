@@ -80,9 +80,9 @@ uvicorn app.main:app --reload
 
 ## Resultado esperado na versão 1.3
 
-- A suíte principal executa **144 casos automatizados** em processo via `fastapi.testclient.TestClient`, com isolamento total entre testes (fixture `client`) e controle determinístico de data/hora (`app.relogio.agora_utc()`).
-- **`pytest`** finaliza com código de saída **`0`**: **`112 passed, 32 xfailed`** (zero `FAILED`, zero `ERROR`, zero `XPASS`).
-- **Convenção `xfail` (`xfail_strict = true` em `pytest.ini`):** os 32 cenários marcados com `@pytest.mark.xfail(reason="DEF-NN: ...")` verificam o comportamento especificado em `docs/ESPECIFICACAO.md` e detectam os **17 defeitos confirmados (`DEF-01` a `DEF-17`)** na v1.3. Quando os defeitos forem corrigidos em `app/`, esses testes passarão a ser aprovados automaticamente.
+- A suíte principal executa **151 casos automatizados** em processo via `fastapi.testclient.TestClient`, com isolamento total entre testes (fixture `client`) e controle determinístico de data/hora (`app.relogio.agora_utc()`).
+- **`pytest`** finaliza com código de saída **`0`**: **`116 passed, 35 xfailed`** (zero `FAILED`, zero `ERROR`, zero `XPASS`).
+- **Convenção `xfail` (`xfail_strict = true` em `pytest.ini`):** os 35 cenários marcados com `@pytest.mark.xfail(reason="DEF-NN: ...")` verificam o comportamento especificado em `docs/ESPECIFICACAO.md` e detectam os **18 defeitos confirmados (`DEF-01` a `DEF-18`)** na v1.3. Quando os defeitos forem corrigidos em `app/`, esses testes passarão a ser aprovados automaticamente (`151 passed`).
 - **Cobertura de código do pacote `app`:** **99%** (100% em todos os módulos de regra, cálculo, validação, modelos, rotas e repositório).
 
 ---
@@ -100,11 +100,11 @@ A pipeline em `.github/workflows/testes.yml` executa automaticamente a cada `pus
 
 | Caminho | Tarefa | Conteúdo |
 |---|---|---|
-| `entrega/01_analise_especificacao.md` | T1 | Ambiguidades, lacunas, perguntas ao time e premissas (`AMB-01`–`AMB-13`) |
-| `entrega/02_plano_de_testes.md` | T2 | Escopo, análise de riscos (`R01`–`R08`), abordagem, critérios e cronograma |
-| `entrega/03_casos_de_teste.md` | T3 | 76 casos de teste (`CT-001`–`CT-076` por AVL, PE, TD e TE) + matriz de rastreabilidade |
-| `tests/` | T4 | Suíte automatizada completa em `pytest` (144 execuções, 99% de cobertura) |
-| `entrega/04_defeitos.md` | T5 | Relatório dos 17 defeitos reproduzidos (`DEF-01`–`DEF-17`) com evidências |
+| `entrega/01_analise_especificacao.md` | T1 | Ambiguidades, lacunas, perguntas ao time e premissas (`AMB-01`–`AMB-17`) |
+| `entrega/02_plano_de_testes.md` | T2 | Escopo, análise de riscos (`R01`–`R08`), *charters* exploratórios, critérios e cronograma |
+| `entrega/03_casos_de_teste.md` | T3 | 84 casos de teste (`CT-001`–`CT-084` por AVL, PE, TD e TE) + tabelas formais e rastreabilidade |
+| `tests/` | T4 | Suíte automatizada completa em `pytest` (151 execuções, 99% de cobertura) |
+| `entrega/04_defeitos.md` | T5 | Relatório dos 18 defeitos reproduzidos (`DEF-01`–`DEF-18`) com evidências |
 | `entrega/05_revisao_testes_ia.md` | T6 | Revisão estilo PR dos 8 testes em `revisao_ia/test_gerado_por_ia.py` |
 | `.github/workflows/testes.yml` e `README.md` | T7 | Pipeline de CI no GitHub Actions e instruções de execução local |
 | `entrega/06_relatorio_final.md` | T8 | Relatório executivo para o gerente de produto com recomendação de release |
