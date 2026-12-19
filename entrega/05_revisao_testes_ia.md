@@ -243,7 +243,7 @@ def test_tipo_veiculo_invalido(client, tipo_invalido):
 
 ## 4. Lições aprendidas para uso de IA em testes
 
-1. **Nunca derivar o oráculo da resposta da API atual:** a IA tende a reproduzir o comportamento implementado (`"900.00"` e `EM_TRANSITO → CANCELADA`), transformando defeitos críticos em regressões protegidas.
+1. **Nunca derivar o oráculo da resposta da API atual:** a IA tende a reproduzir o comportamento implementado (`"900.00"` e `EM_TRANSITO → CANCELADA`), transformando defeitos críticos em regressões protegidas. Em uma verificação prática contra uma cópia de referência com as regras da especificação corrigidas, `pytest revisao_ia -v` falha exatamente nesses dois testes (`test_frete_carreta_carga_perigosa`: `"848.00" != "900.00"` e `test_cancelar_viagem_em_transito`: `409 != 200`), comprovando que eles bloqueiam a correção dos bugs em vez de detectá-los.
 2. **Testes que "passam" não provam qualidade:** `try/except AssertionError: pass`, `status_code in (200, 201, 422)`, mocks da própria regra sob teste e chamadas ao endpoint errado passam verde sem oferecer nenhuma proteção real.
 3. **Executar testes em ordem aleatória e isoladamente** (como feito com `-k test_listar_viagens_retorna_a_viagem_criada`) detecta imediatamente vazamento de estado e falta de fixture.
 4. **Datas sempre determinísticas:** toda suíte sensível a tempo deve injetar o relógio (`app.relogio.agora_utc()`), nunca depender de `date.today()` ou datas fixas no calendário.
